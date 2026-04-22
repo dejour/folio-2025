@@ -19,12 +19,14 @@ export class BowlingArea extends Area
         // Auto play settings
         this.autoPlay = {
             active: true,
-            interval: 5, // seconds between each launch
+            interval: 8, // seconds between each launch
             lastLaunchTime: 0,
-            minPinsToKnock: 1,
-            maxPinsToKnock: 10,
-            ballSpeed: 8,
-            ballVariation: 0.3 // random variation in ball direction
+            ballSpeed: 4, // slower, more realistic speed
+            ballVariation: 0.5, // more variation in direction
+            ballSpin: 3, // spin on the ball
+            isWaiting: false,
+            waitStartTime: 0,
+            waitDuration: 1.5 // wait time after reset before launching (in seconds)
         }
 
         // Debug
@@ -42,11 +44,11 @@ export class BowlingArea extends Area
             })
 
             autoPlayPanel.addBinding(this.autoPlay, 'active', { label: 'Active' })
-            autoPlayPanel.addBinding(this.autoPlay, 'interval', { label: 'Interval (s)', min: 2, max: 20, step: 0.5 })
-            autoPlayPanel.addBinding(this.autoPlay, 'minPinsToKnock', { label: 'Min Pins', min: 1, max: 10, step: 1 })
-            autoPlayPanel.addBinding(this.autoPlay, 'maxPinsToKnock', { label: 'Max Pins', min: 1, max: 10, step: 1 })
-            autoPlayPanel.addBinding(this.autoPlay, 'ballSpeed', { label: 'Ball Speed', min: 1, max: 20, step: 0.5 })
-            autoPlayPanel.addBinding(this.autoPlay, 'ballVariation', { label: 'Variation', min: 0, max: 2, step: 0.1 })
+            autoPlayPanel.addBinding(this.autoPlay, 'interval', { label: 'Interval (s)', min: 5, max: 30, step: 1 })
+            autoPlayPanel.addBinding(this.autoPlay, 'ballSpeed', { label: 'Ball Speed', min: 2, max: 10, step: 0.5 })
+            autoPlayPanel.addBinding(this.autoPlay, 'ballVariation', { label: 'Direction Var', min: 0, max: 1.5, step: 0.1 })
+            autoPlayPanel.addBinding(this.autoPlay, 'ballSpin', { label: 'Spin', min: 0, max: 10, step: 0.5 })
+            autoPlayPanel.addBinding(this.autoPlay, 'waitDuration', { label: 'Wait Duration', min: 0.5, max: 5, step: 0.5 })
         }
 
         this.setSounds()
@@ -190,11 +192,7 @@ export class BowlingArea extends Area
                 pin.body.resetTorques()
                 pin.body.setLinvel({ x: 0, y: 0, z: 0 })
                 pin.body.setAngvel({ x: 0, y: 0, z: 0 })
-                // pin.body.setEnabled(true)
-                this.game.ticker.wait(2, () =>
-                {
-                    pin.body.sleep()
-                })
+                pin.body.sleep()
             }
         }
     }
@@ -218,16 +216,17 @@ export class BowlingArea extends Area
             this.ball.body.resetTorques()
             this.ball.body.setLinvel({ x: 0, y: 0, z: 0 })
             this.ball.body.setAngvel({ x: 0, y: 0, z: 0 })
-            // this.ball.body.setEnabled(true)
-            this.game.ticker.wait(2, () =>
-            {
-                this.ball.body.sleep()
-            })
+            this.ball.body.sleep()
         }
 
         // Launch ball from the left with random direction
         this.ball.launch = () =>
         {
+            // First, ensure the ball is at the base position
+            this.ball.body.setTranslation(this.ball.basePosition)
+            this.ball.body.resetForces()
+            this.ball.body.resetTorques()
+            
             // Wake up the ball
             this.ball.body.wakeUp()
 
@@ -235,65 +234,19 @@ export class BowlingArea extends Area
             const directionVariation = (Math.random() - 0.5) * this.autoPlay.ballVariation
             const launchDirection = new THREE.Vector3(1, 0, directionVariation).normalize()
 
-            // Set velocity
+            // Set velocity - slower and more realistic
             const velocity = launchDirection.multiplyScalar(this.autoPlay.ballSpeed)
             this.ball.body.setLinvel({ x: velocity.x, y: 0, z: velocity.z })
 
-            // Add some spin
-            this.ball.body.setAngvel({ x: 0, y: -5, z: directionVariation * 10 })
-        }
-    }
+            // Add spin for more realistic rolling
+            this.ball.body.setAngvel({ 
+                x: 0, 
+                y: -this.autoPlay.ballSpin, 
+                z: directionVariation * this.autoPlay.ballSpin * 2 
+            })
 
-    // Randomly knock down pins
-    knockDownRandomPins()
-    {
-        // Determine how many pins to knock down
-        const pinsToKnock = Math.floor(
-            Math.random() * (this.autoPlay.maxPinsToKnock - this.autoPlay.minPinsToKnock + 1)
-        ) + this.autoPlay.minPinsToKnock
-
-        // Create array of pin indices
-        const pinIndices = Array.from({ length: this.pins.items.length }, (_, i) => i)
-
-        // Shuffle and select pins to knock down
-        for (let i = pinIndices.length - 1; i > 0; i--)
-        {
-            const j = Math.floor(Math.random() * (i + 1));
-            [pinIndices[i], pinIndices[j]] = [pinIndices[j], pinIndices[i]]
-        }
-
-        const selectedPins = pinIndices.slice(0, pinsToKnock)
-
-        // Wake up all pins
-        for (const pin of this.pins.items)
-        {
-            pin.body.wakeUp()
-        }
-
-        // Knock down selected pins with force
-        for (const pinIndex of selectedPins)
-        {
-            const pin = this.pins.items[pinIndex]
-
-            // Apply random force to knock down the pin
-            const forceDirection = new THREE.Vector3(
-                1 + (Math.random() - 0.5) * 0.5,
-                (Math.random() - 0.5) * 0.2,
-                (Math.random() - 0.5) * 0.5
-            ).normalize()
-
-            const forceMagnitude = 5 + Math.random() * 10
-            const force = forceDirection.multiplyScalar(forceMagnitude)
-
-            pin.body.applyImpulse(force, { x: 0, y: 0.1, z: 0 })
-
-            // Add angular velocity for more realistic falling
-            const angularVelocity = new THREE.Vector3(
-                (Math.random() - 0.5) * 10,
-                (Math.random() - 0.5) * 5,
-                (Math.random() - 0.5) * 10
-            )
-            pin.body.setAngvel(angularVelocity)
+            // Mark ball as needing update
+            this.ball.body.userData.object.needsUpdate = true
         }
     }
 
@@ -304,6 +257,17 @@ export class BowlingArea extends Area
             return
 
         const currentTime = this.game.ticker.elapsedScaled
+
+        // Check if we're waiting to launch
+        if (this.autoPlay.isWaiting)
+        {
+            if (currentTime - this.autoPlay.waitStartTime >= this.autoPlay.waitDuration)
+            {
+                this.autoPlay.isWaiting = false
+                this.ball.launch()
+            }
+            return
+        }
 
         // Check if it's time to launch
         if (currentTime - this.autoPlay.lastLaunchTime >= this.autoPlay.interval)
@@ -318,18 +282,14 @@ export class BowlingArea extends Area
                 this.screen.reset()
                 this.won = false
 
-                // Wait a bit before launching
-                this.game.ticker.wait(0.5, () =>
-                {
-                    this.ball.launch()
-                    this.knockDownRandomPins()
-                })
+                // Start waiting
+                this.autoPlay.isWaiting = true
+                this.autoPlay.waitStartTime = currentTime
             }
             else
             {
                 // Launch immediately
                 this.ball.launch()
-                this.knockDownRandomPins()
             }
         }
     }
