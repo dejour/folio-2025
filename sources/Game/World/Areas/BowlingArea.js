@@ -237,18 +237,39 @@ export class BowlingArea extends Area
             this.ball.body.resetForces()
             this.ball.body.resetTorques()
             
-            // Wake up the ball
+            // Wake up the ball and ensure it stays awake
             this.ball.body.wakeUp()
-
-            // Calculate direction from ball to pins center
-            const ballPos = this.ball.basePosition.clone()
-            const targetPos = this.pins.centerPosition.clone()
+            
+            // Get current positions
+            const ballTranslation = this.ball.body.translation()
+            const ballPos = new THREE.Vector3(ballTranslation.x, ballTranslation.y, ballTranslation.z)
+            
+            // Calculate pins center position (using actual physical positions)
+            const targetPos = new THREE.Vector3()
+            for(const pin of this.pins.items)
+            {
+                const pinTranslation = pin.body.translation()
+                targetPos.x += pinTranslation.x
+                targetPos.y += pinTranslation.y
+                targetPos.z += pinTranslation.z
+            }
+            if(this.pins.items.length > 0)
+            {
+                targetPos.divideScalar(this.pins.items.length)
+            }
             
             // Calculate base direction towards pins
             const baseDirection = new THREE.Vector3()
                 .subVectors(targetPos, ballPos)
                 .setY(0) // ignore y difference
-                .normalize()
+            
+            // If direction is zero (same position), use default direction
+            if(baseDirection.length() < 0.01)
+            {
+                baseDirection.set(1, 0, 0)
+            }
+            
+            baseDirection.normalize()
 
             // Add random variation to the direction
             const angleVariation = (Math.random() - 0.5) * this.autoPlay.ballVariation
@@ -262,7 +283,7 @@ export class BowlingArea extends Area
                 baseDirection.x * sinAngle + baseDirection.z * cosAngle
             ).normalize()
 
-            // Set velocity - slower and more realistic
+            // Set velocity - increase speed for better collision
             const velocity = launchDirection.multiplyScalar(this.autoPlay.ballSpeed)
             this.ball.body.setLinvel({ x: velocity.x, y: 0, z: velocity.z })
 
@@ -280,6 +301,12 @@ export class BowlingArea extends Area
 
             // Mark ball as needing update
             this.ball.body.userData.object.needsUpdate = true
+            
+            // Ensure pins are awake so they can be knocked down
+            for(const pin of this.pins.items)
+            {
+                pin.body.wakeUp()
+            }
         }
     }
 
