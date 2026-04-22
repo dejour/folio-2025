@@ -167,6 +167,16 @@ export class BowlingArea extends Area
             i++
         }
 
+        // Calculate center position of all pins
+        this.pins.centerPosition = new THREE.Vector3()
+        for(const pin of this.pins.items)
+        {
+            this.pins.centerPosition.add(pin.basePosition)
+        }
+        if(this.pins.items.length > 0)
+        {
+            this.pins.centerPosition.divideScalar(this.pins.items.length)
+        }
 
         // this.game.objects.add(
         //     {
@@ -219,7 +229,7 @@ export class BowlingArea extends Area
             this.ball.body.sleep()
         }
 
-        // Launch ball from the left with random direction
+        // Launch ball towards the pins with random variation
         this.ball.launch = () =>
         {
             // First, ensure the ball is at the base position
@@ -230,19 +240,42 @@ export class BowlingArea extends Area
             // Wake up the ball
             this.ball.body.wakeUp()
 
-            // Calculate launch direction (from left to right with some variation)
-            const directionVariation = (Math.random() - 0.5) * this.autoPlay.ballVariation
-            const launchDirection = new THREE.Vector3(1, 0, directionVariation).normalize()
+            // Calculate direction from ball to pins center
+            const ballPos = this.ball.basePosition.clone()
+            const targetPos = this.pins.centerPosition.clone()
+            
+            // Calculate base direction towards pins
+            const baseDirection = new THREE.Vector3()
+                .subVectors(targetPos, ballPos)
+                .setY(0) // ignore y difference
+                .normalize()
+
+            // Add random variation to the direction
+            const angleVariation = (Math.random() - 0.5) * this.autoPlay.ballVariation
+            const cosAngle = Math.cos(angleVariation)
+            const sinAngle = Math.sin(angleVariation)
+            
+            // Rotate the base direction around Y axis
+            const launchDirection = new THREE.Vector3(
+                baseDirection.x * cosAngle - baseDirection.z * sinAngle,
+                0,
+                baseDirection.x * sinAngle + baseDirection.z * cosAngle
+            ).normalize()
 
             // Set velocity - slower and more realistic
             const velocity = launchDirection.multiplyScalar(this.autoPlay.ballSpeed)
             this.ball.body.setLinvel({ x: velocity.x, y: 0, z: velocity.z })
 
             // Add spin for more realistic rolling
+            // Calculate spin perpendicular to direction
+            const spinDirection = new THREE.Vector3()
+                .crossVectors(launchDirection, new THREE.Vector3(0, 1, 0))
+                .normalize()
+            
             this.ball.body.setAngvel({ 
-                x: 0, 
-                y: -this.autoPlay.ballSpin, 
-                z: directionVariation * this.autoPlay.ballSpin * 2 
+                x: spinDirection.x * this.autoPlay.ballSpin, 
+                y: -this.autoPlay.ballSpin * 0.5, 
+                z: spinDirection.z * this.autoPlay.ballSpin
             })
 
             // Mark ball as needing update
