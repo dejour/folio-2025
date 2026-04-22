@@ -16,17 +16,18 @@ export class BowlingArea extends Area
         this.won = false
         this.wonTime = 0
 
-        // Auto play settings
+        // Auto play settings with state machine
         this.autoPlay = {
             active: true,
-            interval: 8, // seconds between each launch
-            lastLaunchTime: 0,
-            ballSpeed: 4, // slower, more realistic speed
-            ballVariation: 0.5, // more variation in direction
+            interval: 10, // seconds between each full cycle
+            ballSpeed: 6, // speed for better collision
+            ballVariation: 0.4, // variation in direction
             ballSpin: 3, // spin on the ball
-            isWaiting: false,
-            waitStartTime: 0,
-            waitDuration: 1.5 // wait time after reset before launching (in seconds)
+            waitAfterRoll: 3, // wait time after ball stops before resetting
+            
+            // State machine
+            state: 'idle', // idle, launching, rolling, waiting_reset, cooldown
+            lastStateChangeTime: 0,
         }
 
         // Debug
@@ -45,10 +46,10 @@ export class BowlingArea extends Area
 
             autoPlayPanel.addBinding(this.autoPlay, 'active', { label: 'Active' })
             autoPlayPanel.addBinding(this.autoPlay, 'interval', { label: 'Interval (s)', min: 5, max: 30, step: 1 })
-            autoPlayPanel.addBinding(this.autoPlay, 'ballSpeed', { label: 'Ball Speed', min: 2, max: 10, step: 0.5 })
+            autoPlayPanel.addBinding(this.autoPlay, 'ballSpeed', { label: 'Ball Speed', min: 3, max: 12, step: 0.5 })
             autoPlayPanel.addBinding(this.autoPlay, 'ballVariation', { label: 'Direction Var', min: 0, max: 1.5, step: 0.1 })
             autoPlayPanel.addBinding(this.autoPlay, 'ballSpin', { label: 'Spin', min: 0, max: 10, step: 0.5 })
-            autoPlayPanel.addBinding(this.autoPlay, 'waitDuration', { label: 'Wait Duration', min: 0.5, max: 5, step: 0.5 })
+            autoPlayPanel.addBinding(this.autoPlay, 'waitAfterRoll', { label: 'Wait After Roll', min: 1, max: 10, step: 0.5 })
         }
 
         this.setSounds()
@@ -310,47 +311,67 @@ export class BowlingArea extends Area
         }
     }
 
-    // Auto launch the ball
+    // Auto launch the ball using state machine
     autoLaunch()
     {
         if (!this.autoPlay.active)
             return
 
         const currentTime = this.game.ticker.elapsedScaled
+        const state = this.autoPlay.state
 
-        // Check if we're waiting to launch
-        if (this.autoPlay.isWaiting)
+        // State machine
+        switch(state)
         {
-            if (currentTime - this.autoPlay.waitStartTime >= this.autoPlay.waitDuration)
-            {
-                this.autoPlay.isWaiting = false
-                this.ball.launch()
-            }
-            return
-        }
+            case 'idle':
+                // Check if it's time to start a new cycle
+                if (currentTime - this.autoPlay.lastStateChangeTime >= this.autoPlay.interval)
+                {
+                    // Reset everything
+                    this.pins.reset()
+                    this.ball.reset()
+                    this.screen.reset()
+                    this.won = false
+                    
+                    // Wait a bit then launch
+                    this.game.ticker.wait(60, () => // wait 1 second (60 frames)
+                    {
+                        this.ball.launch()
+                        this.autoPlay.state = 'rolling'
+                        this.autoPlay.lastStateChangeTime = this.game.ticker.elapsedScaled
+                    })
+                    
+                    this.autoPlay.state = 'launching'
+                    this.autoPlay.lastStateChangeTime = currentTime
+                }
+                break
 
-        // Check if it's time to launch
-        if (currentTime - this.autoPlay.lastLaunchTime >= this.autoPlay.interval)
-        {
-            this.autoPlay.lastLaunchTime = currentTime
+            case 'launching':
+                // Just wait for the launch to happen
+                break
 
-            // Reset first if needed
-            if (!this.pins.allSleeping || !this.ball.isSleeping)
-            {
-                this.pins.reset()
-                this.ball.reset()
-                this.screen.reset()
-                this.won = false
+            case 'rolling':
+                // Check if ball and pins have stopped
+                const ballIsSleeping = this.ball.body.isSleeping()
+                const pinsAllSleeping = this.pins.allSleeping
+                
+                if (ballIsSleeping && pinsAllSleeping)
+                {
+                    // Everything stopped, move to waiting state
+                    this.autoPlay.state = 'waiting'
+                    this.autoPlay.lastStateChangeTime = currentTime
+                }
+                break
 
-                // Start waiting
-                this.autoPlay.isWaiting = true
-                this.autoPlay.waitStartTime = currentTime
-            }
-            else
-            {
-                // Launch immediately
-                this.ball.launch()
-            }
+            case 'waiting':
+                // Wait for user to see the result
+                if (currentTime - this.autoPlay.lastStateChangeTime >= this.autoPlay.waitAfterRoll)
+                {
+                    // Move to cooldown (same as idle but waiting for next interval)
+                    this.autoPlay.state = 'idle'
+                    this.autoPlay.lastStateChangeTime = currentTime
+                }
+                break
         }
     }
 
