@@ -13,6 +13,22 @@ export class BowlingArea extends Area
     {
         super(model)
 
+        this.won = false
+        this.wonTime = 0
+
+        // Auto play settings
+        this.autoPlay = {
+            active: true,
+            interval: 8, // seconds between each launch
+            lastLaunchTime: 0,
+            ballSpeed: 4, // slower, more realistic speed
+            ballVariation: 0.5, // more variation in direction
+            ballSpin: 3, // spin on the ball
+            isWaiting: false,
+            waitStartTime: 0,
+            waitDuration: 1.5 // wait time after reset before launching (in seconds)
+        }
+
         // Debug
         if(this.game.debug.active)
         {
@@ -20,9 +36,20 @@ export class BowlingArea extends Area
                 title: '🎳 Bowling',
                 expanded: false,
             })
+
+            // Auto play debug panel
+            const autoPlayPanel = this.debugPanel.addFolder({
+                title: 'Auto Play',
+                expanded: true,
+            })
+
+            autoPlayPanel.addBinding(this.autoPlay, 'active', { label: 'Active' })
+            autoPlayPanel.addBinding(this.autoPlay, 'interval', { label: 'Interval (s)', min: 5, max: 30, step: 1 })
+            autoPlayPanel.addBinding(this.autoPlay, 'ballSpeed', { label: 'Ball Speed', min: 2, max: 10, step: 0.5 })
+            autoPlayPanel.addBinding(this.autoPlay, 'ballVariation', { label: 'Direction Var', min: 0, max: 1.5, step: 0.1 })
+            autoPlayPanel.addBinding(this.autoPlay, 'ballSpin', { label: 'Spin', min: 0, max: 10, step: 0.5 })
+            autoPlayPanel.addBinding(this.autoPlay, 'waitDuration', { label: 'Wait Duration', min: 0.5, max: 5, step: 0.5 })
         }
-        this.won = false
-        this.wonTime = 0
 
         this.setSounds()
         this.setPins()
@@ -165,11 +192,7 @@ export class BowlingArea extends Area
                 pin.body.resetTorques()
                 pin.body.setLinvel({ x: 0, y: 0, z: 0 })
                 pin.body.setAngvel({ x: 0, y: 0, z: 0 })
-                // pin.body.setEnabled(true)
-                this.game.ticker.wait(2, () =>
-                {
-                    pin.body.sleep()
-                })
+                pin.body.sleep()
             }
         }
     }
@@ -193,11 +216,81 @@ export class BowlingArea extends Area
             this.ball.body.resetTorques()
             this.ball.body.setLinvel({ x: 0, y: 0, z: 0 })
             this.ball.body.setAngvel({ x: 0, y: 0, z: 0 })
-            // this.ball.body.setEnabled(true)
-            this.game.ticker.wait(2, () =>
-            {
-                this.ball.body.sleep()
+            this.ball.body.sleep()
+        }
+
+        // Launch ball from the left with random direction
+        this.ball.launch = () =>
+        {
+            // First, ensure the ball is at the base position
+            this.ball.body.setTranslation(this.ball.basePosition)
+            this.ball.body.resetForces()
+            this.ball.body.resetTorques()
+            
+            // Wake up the ball
+            this.ball.body.wakeUp()
+
+            // Calculate launch direction (from left to right with some variation)
+            const directionVariation = (Math.random() - 0.5) * this.autoPlay.ballVariation
+            const launchDirection = new THREE.Vector3(1, 0, directionVariation).normalize()
+
+            // Set velocity - slower and more realistic
+            const velocity = launchDirection.multiplyScalar(this.autoPlay.ballSpeed)
+            this.ball.body.setLinvel({ x: velocity.x, y: 0, z: velocity.z })
+
+            // Add spin for more realistic rolling
+            this.ball.body.setAngvel({ 
+                x: 0, 
+                y: -this.autoPlay.ballSpin, 
+                z: directionVariation * this.autoPlay.ballSpin * 2 
             })
+
+            // Mark ball as needing update
+            this.ball.body.userData.object.needsUpdate = true
+        }
+    }
+
+    // Auto launch the ball
+    autoLaunch()
+    {
+        if (!this.autoPlay.active)
+            return
+
+        const currentTime = this.game.ticker.elapsedScaled
+
+        // Check if we're waiting to launch
+        if (this.autoPlay.isWaiting)
+        {
+            if (currentTime - this.autoPlay.waitStartTime >= this.autoPlay.waitDuration)
+            {
+                this.autoPlay.isWaiting = false
+                this.ball.launch()
+            }
+            return
+        }
+
+        // Check if it's time to launch
+        if (currentTime - this.autoPlay.lastLaunchTime >= this.autoPlay.interval)
+        {
+            this.autoPlay.lastLaunchTime = currentTime
+
+            // Reset first if needed
+            if (!this.pins.allSleeping || !this.ball.isSleeping)
+            {
+                this.pins.reset()
+                this.ball.reset()
+                this.screen.reset()
+                this.won = false
+
+                // Start waiting
+                this.autoPlay.isWaiting = true
+                this.autoPlay.waitStartTime = currentTime
+            }
+            else
+            {
+                // Launch immediately
+                this.ball.launch()
+            }
         }
     }
 
@@ -525,6 +618,9 @@ export class BowlingArea extends Area
 
     update()
     {
+        // Auto launch the ball
+        this.autoLaunch()
+
         let showRestartInteractivePoint = false
         
         // Screen position
