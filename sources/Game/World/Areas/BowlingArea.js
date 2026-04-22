@@ -13,6 +13,23 @@ export class BowlingArea extends Area
     {
         super(model)
 
+        this.won = false
+        this.wonTime = 0
+
+        // Auto play settings with state machine
+        this.autoPlay = {
+            active: true,
+            interval: 10, // seconds between each full cycle
+            ballSpeed: 6, // speed for better collision
+            ballVariation: 0.4, // variation in direction
+            ballSpin: 3, // spin on the ball
+            waitAfterRoll: 3, // wait time after ball stops before resetting
+            
+            // State machine
+            state: 'idle', // idle, launching, rolling, waiting_reset, cooldown
+            lastStateChangeTime: 0,
+        }
+
         // Debug
         if(this.game.debug.active)
         {
@@ -20,9 +37,20 @@ export class BowlingArea extends Area
                 title: '🎳 Bowling',
                 expanded: false,
             })
+
+            // Auto play debug panel
+            const autoPlayPanel = this.debugPanel.addFolder({
+                title: 'Auto Play',
+                expanded: true,
+            })
+
+            autoPlayPanel.addBinding(this.autoPlay, 'active', { label: 'Active' })
+            autoPlayPanel.addBinding(this.autoPlay, 'interval', { label: 'Interval (s)', min: 5, max: 30, step: 1 })
+            autoPlayPanel.addBinding(this.autoPlay, 'ballSpeed', { label: 'Ball Speed', min: 3, max: 12, step: 0.5 })
+            autoPlayPanel.addBinding(this.autoPlay, 'ballVariation', { label: 'Direction Var', min: 0, max: 1.5, step: 0.1 })
+            autoPlayPanel.addBinding(this.autoPlay, 'ballSpin', { label: 'Spin', min: 0, max: 10, step: 0.5 })
+            autoPlayPanel.addBinding(this.autoPlay, 'waitAfterRoll', { label: 'Wait After Roll', min: 1, max: 10, step: 0.5 })
         }
-        this.won = false
-        this.wonTime = 0
 
         this.setSounds()
         this.setPins()
@@ -140,6 +168,16 @@ export class BowlingArea extends Area
             i++
         }
 
+        // Calculate center position of all pins
+        this.pins.centerPosition = new THREE.Vector3()
+        for(const pin of this.pins.items)
+        {
+            this.pins.centerPosition.add(pin.basePosition)
+        }
+        if(this.pins.items.length > 0)
+        {
+            this.pins.centerPosition.divideScalar(this.pins.items.length)
+        }
 
         // this.game.objects.add(
         //     {
@@ -165,11 +203,7 @@ export class BowlingArea extends Area
                 pin.body.resetTorques()
                 pin.body.setLinvel({ x: 0, y: 0, z: 0 })
                 pin.body.setAngvel({ x: 0, y: 0, z: 0 })
-                // pin.body.setEnabled(true)
-                this.game.ticker.wait(2, () =>
-                {
-                    pin.body.sleep()
-                })
+                pin.body.sleep()
             }
         }
     }
@@ -193,11 +227,151 @@ export class BowlingArea extends Area
             this.ball.body.resetTorques()
             this.ball.body.setLinvel({ x: 0, y: 0, z: 0 })
             this.ball.body.setAngvel({ x: 0, y: 0, z: 0 })
-            // this.ball.body.setEnabled(true)
-            this.game.ticker.wait(2, () =>
+            this.ball.body.sleep()
+        }
+
+        // Launch ball towards the pins with random variation
+        this.ball.launch = () =>
+        {
+            // First, ensure the ball is at the base position
+            this.ball.body.setTranslation(this.ball.basePosition)
+            this.ball.body.resetForces()
+            this.ball.body.resetTorques()
+            
+            // Wake up the ball and ensure it stays awake
+            this.ball.body.wakeUp()
+            
+            // Get current positions
+            const ballTranslation = this.ball.body.translation()
+            const ballPos = new THREE.Vector3(ballTranslation.x, ballTranslation.y, ballTranslation.z)
+            
+            // Calculate pins center position (using actual physical positions)
+            const targetPos = new THREE.Vector3()
+            for(const pin of this.pins.items)
             {
-                this.ball.body.sleep()
+                const pinTranslation = pin.body.translation()
+                targetPos.x += pinTranslation.x
+                targetPos.y += pinTranslation.y
+                targetPos.z += pinTranslation.z
+            }
+            if(this.pins.items.length > 0)
+            {
+                targetPos.divideScalar(this.pins.items.length)
+            }
+            
+            // Calculate base direction towards pins
+            const baseDirection = new THREE.Vector3()
+                .subVectors(targetPos, ballPos)
+                .setY(0) // ignore y difference
+            
+            // If direction is zero (same position), use default direction
+            if(baseDirection.length() < 0.01)
+            {
+                baseDirection.set(1, 0, 0)
+            }
+            
+            baseDirection.normalize()
+
+            // Add random variation to the direction
+            const angleVariation = (Math.random() - 0.5) * this.autoPlay.ballVariation
+            const cosAngle = Math.cos(angleVariation)
+            const sinAngle = Math.sin(angleVariation)
+            
+            // Rotate the base direction around Y axis
+            const launchDirection = new THREE.Vector3(
+                baseDirection.x * cosAngle - baseDirection.z * sinAngle,
+                0,
+                baseDirection.x * sinAngle + baseDirection.z * cosAngle
+            ).normalize()
+
+            // Set velocity - increase speed for better collision
+            const velocity = launchDirection.multiplyScalar(this.autoPlay.ballSpeed)
+            this.ball.body.setLinvel({ x: velocity.x, y: 0, z: velocity.z })
+
+            // Add spin for more realistic rolling
+            // Calculate spin perpendicular to direction
+            const spinDirection = new THREE.Vector3()
+                .crossVectors(launchDirection, new THREE.Vector3(0, 1, 0))
+                .normalize()
+            
+            this.ball.body.setAngvel({ 
+                x: spinDirection.x * this.autoPlay.ballSpin, 
+                y: -this.autoPlay.ballSpin * 0.5, 
+                z: spinDirection.z * this.autoPlay.ballSpin
             })
+
+            // Mark ball as needing update
+            this.ball.body.userData.object.needsUpdate = true
+            
+            // Ensure pins are awake so they can be knocked down
+            for(const pin of this.pins.items)
+            {
+                pin.body.wakeUp()
+            }
+        }
+    }
+
+    // Auto launch the ball using state machine
+    autoLaunch()
+    {
+        if (!this.autoPlay.active)
+            return
+
+        const currentTime = this.game.ticker.elapsedScaled
+        const state = this.autoPlay.state
+
+        // State machine
+        switch(state)
+        {
+            case 'idle':
+                // Check if it's time to start a new cycle
+                if (currentTime - this.autoPlay.lastStateChangeTime >= this.autoPlay.interval)
+                {
+                    // Reset everything
+                    this.pins.reset()
+                    this.ball.reset()
+                    this.screen.reset()
+                    this.won = false
+                    
+                    // Wait a bit then launch
+                    this.game.ticker.wait(60, () => // wait 1 second (60 frames)
+                    {
+                        this.ball.launch()
+                        this.autoPlay.state = 'rolling'
+                        this.autoPlay.lastStateChangeTime = this.game.ticker.elapsedScaled
+                    })
+                    
+                    this.autoPlay.state = 'launching'
+                    this.autoPlay.lastStateChangeTime = currentTime
+                }
+                break
+
+            case 'launching':
+                // Just wait for the launch to happen
+                break
+
+            case 'rolling':
+                // Check if ball and pins have stopped
+                const ballIsSleeping = this.ball.body.isSleeping()
+                const pinsAllSleeping = this.pins.allSleeping
+                
+                if (ballIsSleeping && pinsAllSleeping)
+                {
+                    // Everything stopped, move to waiting state
+                    this.autoPlay.state = 'waiting'
+                    this.autoPlay.lastStateChangeTime = currentTime
+                }
+                break
+
+            case 'waiting':
+                // Wait for user to see the result
+                if (currentTime - this.autoPlay.lastStateChangeTime >= this.autoPlay.waitAfterRoll)
+                {
+                    // Move to cooldown (same as idle but waiting for next interval)
+                    this.autoPlay.state = 'idle'
+                    this.autoPlay.lastStateChangeTime = currentTime
+                }
+                break
         }
     }
 
@@ -525,6 +699,9 @@ export class BowlingArea extends Area
 
     update()
     {
+        // Auto launch the ball
+        this.autoLaunch()
+
         let showRestartInteractivePoint = false
         
         // Screen position
