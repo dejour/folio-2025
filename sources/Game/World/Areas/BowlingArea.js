@@ -578,7 +578,7 @@ export class BowlingArea extends Area
             ball.body.resetForces()
             ball.body.resetTorques()
 
-            const direction = new THREE.Vector3(1, 0, 0)
+            const direction = new THREE.Vector3(-1, 0, 0)
             direction.applyAxisAngle(new THREE.Vector3(0, 1, 0), params.angle)
             direction.normalize()
 
@@ -591,7 +591,7 @@ export class BowlingArea extends Area
             const angvel = {
                 x: 0,
                 y: -params.spin,
-                z: direction.z * params.speed * 0.5
+                z: -direction.z * params.speed * 0.5
             }
 
             ball.body.setLinvel(linvel)
@@ -609,7 +609,7 @@ export class BowlingArea extends Area
             const ballPos = this.ball.body.translation()
             const ballBaseX = this.ball.basePosition.x
 
-            if (ballPos.x > ballBaseX + 25.0)
+            if (ballPos.x < ballBaseX - 25.0)
             {
                 this.autoThrow.ballLeftArea = true
             }
