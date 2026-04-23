@@ -35,6 +35,7 @@ export class Player
         // this.setBackWheel()
         this.setFlip()
         this.setTimePlayed()
+        this.setWaterDanger()
 
         this.game.physicalVehicle.chassis.physical.initialState.position.x = respawn.position.x
         this.game.physicalVehicle.chassis.physical.initialState.position.y = respawn.position.y
@@ -466,6 +467,62 @@ export class Player
         }, 1000)
     }
 
+    setWaterDanger()
+    {
+        this.waterDanger = {}
+        this.waterDanger.active = false
+        this.waterDanger.inWaterTime = 0
+        this.waterDanger.durationThreshold = 3
+        this.waterDanger.notified = false
+
+        this.waterDanger.test = () =>
+        {
+            const inWater = this.position.y < this.game.water.surfaceElevation
+
+            if(inWater)
+            {
+                if(!this.waterDanger.active)
+                {
+                    this.waterDanger.active = true
+                    this.waterDanger.inWaterTime = 0
+                }
+
+                this.waterDanger.inWaterTime += this.game.ticker.delta
+
+                if(this.waterDanger.inWaterTime >= this.waterDanger.durationThreshold && !this.waterDanger.notified)
+                {
+                    this.waterDanger.notified = true
+
+                    const html = /* html */`
+                        <div class="top">
+                            <div class="title">Engine risk</div>
+                        </div>
+                        <div class="bottom">
+                            <div class="description">Water can damage your vehicle. Get back to dry land!</div>
+                        </div>
+                    `
+
+                    this.game.notifications.show(
+                        html,
+                        'water-danger',
+                        6,
+                        null,
+                        'water-danger'
+                    )
+                }
+            }
+            else
+            {
+                if(this.waterDanger.active)
+                {
+                    this.waterDanger.active = false
+                    this.waterDanger.inWaterTime = 0
+                    this.waterDanger.notified = false
+                }
+            }
+        }
+    }
+
     respawn(respawnName = null, callback = null)
     {
         this.game.overlay.show(() =>
@@ -643,6 +700,9 @@ export class Player
         const distanceToCenter = this.position2.length()
         if(distanceToCenter > 120)
             this.game.achievements.setProgress('sea', 1)
+
+        // Water danger
+        this.waterDanger.test()
 
         // Go high achievements
         const elevation = Math.floor(this.position.y)
