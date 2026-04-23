@@ -32,6 +32,7 @@ export class BowlingArea extends Area
         this.setBumpers()
         this.setJukebox()
         this.setAchievement()
+        this.setAutoThrow()
     }
 
     setSounds()
@@ -523,6 +524,158 @@ export class BowlingArea extends Area
         })
     }
 
+    setAutoThrow()
+    {
+        this.autoThrow = {}
+        this.autoThrow.enabled = true
+        this.autoThrow.state = 'idle'
+        this.autoThrow.stateTime = this.game.ticker.elapsedScaled
+        this.autoThrow.ballLeftArea = false
+        this.autoThrow.isInitialized = false
+
+        this.autoThrow.throwParams = {
+            speed: 0,
+            angle: 0,
+            spin: 0,
+            offsetX: 0
+        }
+
+        this.autoThrow.idleDelay = 2.5
+        this.autoThrow.waitingDelay = 3.0
+        this.autoThrow.resetDelay = 2.5
+
+        this.autoThrow.minSpeed = 5.0
+        this.autoThrow.maxSpeed = 10.0
+        this.autoThrow.maxAngle = 0.2
+        this.autoThrow.maxSpin = 4.0
+        this.autoThrow.maxOffsetX = 0.6
+
+        this.autoThrow.generateRandomParams = () =>
+        {
+            const randomFactor = Math.random()
+            const speed = this.autoThrow.minSpeed + randomFactor * (this.autoThrow.maxSpeed - this.autoThrow.minSpeed)
+
+            const angleRandom = (Math.random() - 0.5) * 2
+            const angle = angleRandom * this.autoThrow.maxAngle * (0.3 + randomFactor * 0.7)
+
+            const spinRandom = (Math.random() - 0.5) * 2
+            const spin = spinRandom * this.autoThrow.maxSpin * randomFactor
+
+            const offsetXRandom = (Math.random() - 0.5) * 2
+            const offsetX = offsetXRandom * this.autoThrow.maxOffsetX * (0.5 + randomFactor * 0.5)
+
+            return { speed, angle, spin, offsetX }
+        }
+
+        this.autoThrow.throwBall = (params) =>
+        {
+            const ball = this.ball
+            const basePos = ball.basePosition.clone()
+
+            basePos.z += params.offsetX
+
+            ball.body.setTranslation(basePos)
+            ball.body.resetForces()
+            ball.body.resetTorques()
+
+            const direction = new THREE.Vector3(-1, 0, 0)
+            direction.applyAxisAngle(new THREE.Vector3(0, 1, 0), params.angle)
+            direction.normalize()
+
+            const linvel = {
+                x: direction.x * params.speed,
+                y: 0.02,
+                z: direction.z * params.speed
+            }
+
+            const angvel = {
+                x: 0,
+                y: -params.spin,
+                z: -direction.z * params.speed * 0.5
+            }
+
+            ball.body.setLinvel(linvel)
+            ball.body.setAngvel(angvel)
+            ball.body.wakeUp()
+
+            this.autoThrow.ballLeftArea = false
+        }
+
+        this.autoThrow.checkBallLeftArea = () =>
+        {
+            if (this.autoThrow.ballLeftArea)
+                return true
+
+            const ballPos = this.ball.body.translation()
+            const ballBaseX = this.ball.basePosition.x
+
+            if (ballPos.x < ballBaseX - 25.0)
+            {
+                this.autoThrow.ballLeftArea = true
+            }
+
+            if (ballPos.y < -1.0)
+            {
+                this.autoThrow.ballLeftArea = true
+            }
+
+            return this.autoThrow.ballLeftArea
+        }
+
+        this.autoThrow.isRoundComplete = () =>
+        {
+            const ballSleeping = this.ball.body.isSleeping()
+            const pinsSleeping = this.pins.allSleeping
+            const ballLeft = this.autoThrow.ballLeftArea
+
+            return (ballSleeping && pinsSleeping) || ballLeft
+        }
+
+        this.autoThrow.resetState = () =>
+        {
+            this.autoThrow.state = 'idle'
+            this.autoThrow.stateTime = this.game.ticker.elapsedScaled
+            this.autoThrow.ballLeftArea = false
+        }
+
+        this.events.on('boundingIn', () =>
+        {
+            if (this.autoThrow.enabled && !this.autoThrow.isInitialized)
+            {
+                this.autoThrow.isInitialized = true
+                this.autoThrow.resetState()
+            }
+        })
+
+        if (this.game.debug.active)
+        {
+            const debugPanel = this.debugPanel.addFolder({
+                title: 'Auto Throw',
+                expanded: false,
+            })
+
+            debugPanel.addBinding(this.autoThrow, 'enabled', { label: 'Enabled' })
+            debugPanel.addBinding(this.autoThrow, 'state', {
+                label: 'State',
+                readonly: true,
+                options: {
+                    idle: 'idle',
+                    throwing: 'throwing',
+                    waiting: 'waiting',
+                    resetting: 'resetting'
+                }
+            })
+            debugPanel.addBinding(this.autoThrow, 'idleDelay', { label: 'Idle Delay', min: 0, max: 10, step: 0.1 })
+            debugPanel.addBinding(this.autoThrow, 'waitingDelay', { label: 'Wait Delay', min: 0, max: 10, step: 0.1 })
+            debugPanel.addBinding(this.autoThrow, 'resetDelay', { label: 'Reset Delay', min: 0, max: 10, step: 0.1 })
+            debugPanel.addBinding(this.autoThrow, 'minSpeed', { label: 'Min Speed', min: 0, max: 20, step: 0.1 })
+            debugPanel.addBinding(this.autoThrow, 'maxSpeed', { label: 'Max Speed', min: 0, max: 20, step: 0.1 })
+            debugPanel.addBinding(this.autoThrow, 'maxAngle', { label: 'Max Angle', min: 0, max: 1, step: 0.01 })
+            debugPanel.addBinding(this.autoThrow, 'maxSpin', { label: 'Max Spin', min: 0, max: 10, step: 0.1 })
+            debugPanel.addBinding(this.autoThrow, 'maxOffsetX', { label: 'Max Offset', min: 0, max: 2, step: 0.01 })
+        }
+    }
+
     update()
     {
         let showRestartInteractivePoint = false
@@ -640,6 +793,55 @@ export class BowlingArea extends Area
         // Restart interactive point
         if(showRestartInteractivePoint && this.restartInteractivePoint.state === InteractivePoints.STATE_HIDDEN)
             this.restartInteractivePoint.show()
+
+        // Auto throw state machine
+        if (this.autoThrow.enabled)
+        {
+            const currentTime = this.game.ticker.elapsedScaled
+
+            if (this.autoThrow.state === 'idle')
+            {
+                if (currentTime - this.autoThrow.stateTime > this.autoThrow.idleDelay)
+                {
+                    const params = this.autoThrow.generateRandomParams()
+                    this.autoThrow.throwParams = params
+                    this.autoThrow.throwBall(params)
+                    this.autoThrow.state = 'throwing'
+                    this.autoThrow.stateTime = currentTime
+                }
+            }
+            else if (this.autoThrow.state === 'throwing')
+            {
+                this.autoThrow.checkBallLeftArea()
+
+                if (this.autoThrow.isRoundComplete())
+                {
+                    this.autoThrow.state = 'waiting'
+                    this.autoThrow.stateTime = currentTime
+                }
+            }
+            else if (this.autoThrow.state === 'waiting')
+            {
+                this.autoThrow.checkBallLeftArea()
+
+                if (currentTime - this.autoThrow.stateTime > this.autoThrow.waitingDelay)
+                {
+                    if (this.autoThrow.isRoundComplete())
+                    {
+                        this.autoThrow.state = 'resetting'
+                        this.autoThrow.stateTime = currentTime
+                        this.restart()
+                    }
+                }
+            }
+            else if (this.autoThrow.state === 'resetting')
+            {
+                if (currentTime - this.autoThrow.stateTime > this.autoThrow.resetDelay)
+                {
+                    this.autoThrow.resetState()
+                }
+            }
+        }
 
     }
 }
